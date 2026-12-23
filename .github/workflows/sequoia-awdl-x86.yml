@@ -1,0 +1,57 @@
+name: Sequoia BE200 AWDL x86_64
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out exact upstream driver source
+        uses: actions/checkout@v4
+        with:
+          repository: Ersiter/Eric-AirportItlwm
+          ref: 4b7d6679748931cb10c20a804ce435a7b6ee0bbb
+          persist-credentials: false
+      - name: Install pinned MacKernelSDK
+        uses: actions/checkout@v4
+        with:
+          repository: acidanthera/MacKernelSDK
+          ref: 3f750085caa17ec3a7880f11c11bf4f48cd6a164
+          path: MacKernelSDK
+          persist-credentials: false
+      - name: Prepare SDK
+        run: python3 scripts/prepare_tahoe_sdk.py
+      - name: Cross-compile Sequoia 15.4 and later (Intel Debug)
+        run: |
+          set -euo pipefail
+          mkdir -p logs artifacts
+          xcodebuild -version | tee logs/toolchain.txt
+          git rev-parse HEAD | tee logs/source-commit.txt
+          scripts/build.sh -target AirportItlwm-Sequoia -configuration Debug -jobs 3 ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO SYMROOT="$PWD/build/products" OBJROOT="$PWD/build/obj" CODE_SIGNING_ALLOWED=NO build > logs/build.txt 2>&1 || { tail -80 logs/build.txt; exit 1; }
+          product="$PWD/build/products/Debug/Sequoia/AirportItlwm.kext"
+          exe="$product/Contents/MacOS/AirportItlwm"
+          file "$exe"
+          test "$(lipo -archs "$exe")" = x86_64
+          plutil -lint "$product/Contents/Info.plist"
+          dwarfdump --uuid "$exe" > logs/UUID.txt
+          LC_ALL=C grep -aFq -- '-itlawdl' "$exe"
+          package="$PWD/artifacts/AirportItlwm-Sequoia-15.4-and-later-Debug.zip"
+          ditto -c -k --keepParent "$product" "$package"
+          zip -q -j "$package" logs/UUID.txt logs/source-commit.txt LICENSE iwlwifi-firmware-license
+          unzip -tq "$package"
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sequoia-build-logs
+          path: logs/
+          retention-days: 7
+      - name: Upload verified Intel Sequoia kext
+        uses: actions/upload-artifact@v4
+        with:
+          name: AirportItlwm-Sequoia-15.4-and-later-Debug-4b7d667
+          path: artifacts/AirportItlwm-Sequoia-15.4-and-later-Debug.zip
+          retention-days: 7
+          if-no-files-found: error
